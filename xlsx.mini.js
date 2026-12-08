@@ -8795,7 +8795,7 @@ function parse_xls_officeart_anchor(data, start, end) {
 	var flags = xls_officeart_u16(data, pos); pos += 2;
 	var c1 = xls_officeart_u16(data, pos), dx1 = xls_officeart_u16(data, pos + 2), r1 = xls_officeart_u16(data, pos + 4), dy1 = xls_officeart_u16(data, pos + 6); pos += 8;
 	var c2 = xls_officeart_u16(data, pos), dx2 = xls_officeart_u16(data, pos + 2), r2 = xls_officeart_u16(data, pos + 4), dy2 = xls_officeart_u16(data, pos + 6);
-	return {type:"twoCellAnchor", flags:flags, from:{col:c1, colOff:dx1 * 9525 / 1024, row:r1, rowOff:dy1 * 9525 / 256}, to:{col:c2, colOff:dx2 * 9525 / 1024, row:r2, rowOff:dy2 * 9525 / 256}};
+	return {type:"twoCellAnchor", flags:flags, from:{col:c1, colOff:Math.round(dx1 * 64 * 9525 / 1024), row:r1, rowOff:Math.round(dy1 * 20 * 9525 / 256), _xlsDx:dx1, _xlsDy:dy1}, to:{col:c2, colOff:Math.round(dx2 * 64 * 9525 / 1024), row:r2, rowOff:Math.round(dy2 * 20 * 9525 / 256), _xlsDx:dx2, _xlsDy:dy2}};
 }
 
 function xls_find_image_magic(data, start, end) {

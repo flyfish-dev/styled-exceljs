@@ -149,6 +149,7 @@
 		"test:tooling": "node --test tests/tooling-config.mjs",
 		"test:table-styles": "node tests/table-styles.mjs",
 		"test:cfb-minifat": "node tests/cfb-minifat.mjs && XLSX_TEST_MODULE=./xlsx.mjs node tests/cfb-minifat.mjs",
+		"test:xls-drawings": "node tests/xls-drawings.mjs",
 		"test:corpus": "node node_modules/mocha/bin/mocha.js --require ./tests/runtime-identity.cjs -R dot -t 30000 test.js && node node_modules/mocha/bin/mocha.js --require ./tests/runtime-identity.cjs -R dot -t 30000 test.mjs",
 		"build": "make",
 		"lint": "make fullint",

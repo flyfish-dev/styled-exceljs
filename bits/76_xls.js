@@ -34,6 +34,52 @@ function parse_compobj(obj/*:CFBEntry*/) {
 	- 2.4.61 ContinueFrt11     0x0875
 	- 2.4.62 ContinueFrt12     0x087f
 */
+function xls_anchor_col_px(ws, c) {
+	var col = ws && ws["!cols"] && ws["!cols"][c];
+	if(!col) return 64;
+	if(col.hidden) return 0;
+	if(typeof col.wpx === "number" && isFinite(col.wpx) && col.wpx >= 0) return Math.ceil(col.wpx);
+	if(typeof col.width === "number" && isFinite(col.width) && col.width >= 0) return col.width === 0 ? 0 : Math.ceil(width2px(col.width));
+	if(typeof col.wch === "number" && isFinite(col.wch) && col.wch >= 0) return col.wch === 0 ? 0 : Math.ceil(col.wch * (col.MDW || 7) + 5);
+	return 64;
+}
+function xls_anchor_row_px(ws, r) {
+	var row = ws && ws["!rows"] && ws["!rows"][r];
+	if(!row) return 20;
+	if(row.hidden) return 0;
+	if(typeof row.hpt === "number" && isFinite(row.hpt) && row.hpt >= 0) return Math.ceil(pt2px_browser(row.hpt));
+	if(typeof row.hpx === "number" && isFinite(row.hpx) && row.hpx >= 0) return Math.ceil(row.hpx);
+	return 20;
+}
+function resolve_xls_anchor_point(ws, pt) {
+	if(!pt) return;
+	if(typeof pt._xlsDx === "number") {
+		pt.colOff = Math.round((pt._xlsDx / 1024) * xls_anchor_col_px(ws, pt.col) * 9525);
+		delete pt._xlsDx;
+	}
+	if(typeof pt._xlsDy === "number") {
+		pt.rowOff = Math.round((pt._xlsDy / 256) * xls_anchor_row_px(ws, pt.row) * 9525);
+		delete pt._xlsDy;
+	}
+}
+function resolve_xls_drawings_anchors(ws, draw) {
+	if(!draw) return;
+	[draw.images, draw.shapes, draw.charts].forEach(function(list) {
+		if(!list) return;
+		list.forEach(function(item) {
+			if(!item || !item.anchor) return;
+			resolve_xls_anchor_point(ws, item.anchor.from);
+			resolve_xls_anchor_point(ws, item.anchor.to);
+		});
+	});
+}
+function is_xls_officeart_continue(blob, start, len) {
+	if(len < 8 || start + 8 > blob.length) return false;
+	var vi = blob[start] | (blob[start + 1] << 8);
+	var fbt = blob[start + 2] | (blob[start + 3] << 8);
+	var ver = vi & 0x0F;
+	return fbt >= 0xF000 && fbt <= 0xF1FF && (ver === 0x0F || (fbt === 0xF00D && ver === 0 && len === 8));
+}
 var CONTINUE_RT = [ 0x003c, 0x043c, 0x0812, 0x0875, 0x087f ];
 function slurp(RecordType, R, blob, length/*:number*/, opts)/*:any*/ {
 	var l = length;
@@ -53,6 +99,7 @@ function slurp(RecordType, R, blob, length/*:number*/, opts)/*:any*/ {
 	var start = 0;
 	while(next != null && CONTINUE_RT.indexOf(nextrt) > -1) {
 		l = __readUInt16LE(blob,blob.l+2);
+		if(nextrt === 0x003c && (RecordType === 0x005d || RecordType === 0x01b6 || RecordType === 0x007f) && is_xls_officeart_continue(blob, blob.l + 4, l)) break;
 		start = blob.l + 4;
 		if(nextrt == 0x0812 /* ContinueFrt */) start += 4;
 		else if(nextrt == 0x0875 || nextrt == 0x087f) {
@@ -486,6 +533,7 @@ function parse_workbook(blob, options/*:ParseOpts*/)/*:Workbook*/ {
 			var mergeErrors = validate_merges(ws, {WTF: !!(options && options.validateMerges)});
 			if(mergeErrors.length) ws["!mergeErrors"] = mergeErrors;
 		}
+		if(drawings) resolve_xls_drawings_anchors(ws, drawings);
 		if(drawings && (drawings.images.length || drawings.shapes.length || drawings.charts.length || drawings.raw.length)) ws["!drawings"] = drawings;
 		var model = options.charts ? build_xls_chart_model(ws) : null;
 		if(model) {
@@ -921,6 +969,9 @@ function parse_workbook(blob, options/*:ParseOpts*/)/*:Workbook*/ {
 					else wsprops.CodeName = val || wsprops.name;
 				} break;
 			}
+		} else if(RecordType === 0x003c && drawings && is_xls_officeart_continue(blob, blob.l, length)) {
+			last_RT = RecordType;
+			add_officeart(slurp(0x00ec, XLSRecordEnum[0x00ec], blob, length, opts));
 		} else {
 			if(!R) console.error("Missing Info for XLS Record 0x" + RecordType.toString(16));
 			blob.l += length;
