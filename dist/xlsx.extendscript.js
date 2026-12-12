@@ -160,7 +160,7 @@ var DO_NOT_EXPORT_CODEPAGE = true;
 /*global global, exports, module, require:false, process:false, Buffer:false, ArrayBuffer:false, DataView:false, Deno:false, Set:false, Float32Array:false, Int8Array:false */
 var XLSX = {};
 function make_xlsx_lib(XLSX){
-XLSX.version = '0.21.6';
+XLSX.version = '0.21.7';
 var current_codepage = 1200, current_ansi = 1252;
 /*global cptable:true, window */
 var $cptable;
@@ -7872,7 +7872,11 @@ function parse_BIFF5Obj(blob, length, opts) {
 	return { cmo: [id, ot, grbit], ft:fts };
 }
 
-/* [MS-XLS] 2.4.329 TODO: parse properly */
+function xls_txo_char_count(data, start, length) {
+	return Math.floor(Math.max(0, length - 1) / ((data[start] & 1) ? 2 : 1));
+}
+
+/* [MS-XLS] 2.4.329 */
 function parse_TxO(blob, length, opts) {
 	var s = blob.l;
 	var texts = "";
@@ -7889,14 +7893,15 @@ try {
 	blob.l += len;
 	//var fmla = parse_ObjFmla(blob, s + length - blob.l);
 
-	for(var i = 1; i < blob.lens.length-1; ++i) {
+	// cchText counts UTF-16 code units. Each Continue starts with its own
+	// compression flag. Never read the following formatting runs as text.
+	for(var i = 1; i < blob.lens.length && texts.length < cchText; ++i) {
 		if(blob.l-s != blob.lens[i]) throw new Error("TxO: bad continue record");
-		var hdr = blob[blob.l];
-		var t = parse_XLUnicodeStringNoCch(blob, blob.lens[i+1]-blob.lens[i]-1);
-		texts += t;
-		if(texts.length >= (hdr ? cchText : 2*cchText)) break;
+		var end = blob.lens[i+1] || length;
+		var chars = xls_txo_char_count(blob, blob.l, end - blob.lens[i]);
+		texts += parse_XLUnicodeStringNoCch(blob, Math.min(chars, cchText - texts.length));
 	}
-	if(texts.length !== cchText && texts.length !== cchText*2) {
+	if(texts.length !== cchText) {
 		throw new Error("cchText: " + cchText + " != " + texts.length);
 	}
 
@@ -21253,11 +21258,13 @@ function resolve_xls_drawings_anchors(ws, draw) {
 	});
 }
 function is_xls_officeart_continue(blob, start, len) {
-	if(len < 8 || start + 8 > blob.length) return false;
+	if(len < 8 || start + len > blob.length) return false;
 	var vi = blob[start] | (blob[start + 1] << 8);
 	var fbt = blob[start + 2] | (blob[start + 3] << 8);
-	var ver = vi & 0x0F;
-	return fbt >= 0xF000 && fbt <= 0xF1FF && (ver === 0x0F || (fbt === 0xF00D && ver === 0 && len === 8));
+	// Only drawing, group and shape containers can start the next object.
+	// A ClientTextbox is an empty record that precedes the object's TxO.
+	if(fbt === 0xF00D) return vi === 0 && len === 8 && xls_officeart_u32(blob, start + 4) === 0;
+	return (vi & 15) === 15 && (fbt === 0xF002 || fbt === 0xF003 || fbt === 0xF004);
 }
 var CONTINUE_RT = [ 0x003c, 0x043c, 0x0812, 0x0875, 0x087f ];
 function slurp(RecordType, R, blob, length, opts) {
@@ -21275,11 +21282,26 @@ function slurp(RecordType, R, blob, length, opts) {
 	bufs.push(d);
 	blob.l += l;
 	var nextrt = __readUInt16LE(blob,blob.l), next = XLSRecordEnum[nextrt];
+	// Continue records belong to their parent until the declared text,
+	// formatting runs or bitmap payload is complete. Peeking at arbitrary
+	// payload bytes alone can misclassify a real comment as a drawing.
+	var canDraw = opts && (opts.drawings || opts.charts) &&
+		(RecordType === 0x005d || RecordType === 0x01b6 || RecordType === 0x007f);
+	var textLeft = 0, bytesLeft = 0;
+	if(canDraw && RecordType === 0x01b6 && d.length >= 14) {
+		textLeft = xls_officeart_u16(d, 10);
+		bytesLeft = xls_officeart_u16(d, 12);
+	} else if(canDraw && RecordType === 0x007f && d.length >= 8)
+		bytesLeft = xls_officeart_u32(d, 4) - (d.length - 8);
 	var start = 0;
 	while(next != null && CONTINUE_RT.indexOf(nextrt) > -1) {
 		l = __readUInt16LE(blob,blob.l+2);
-		if(nextrt === 0x003c && (RecordType === 0x005d || RecordType === 0x01b6 || RecordType === 0x007f) && is_xls_officeart_continue(blob, blob.l + 4, l)) break;
 		start = blob.l + 4;
+		if(canDraw && nextrt === 0x003c) {
+			if(textLeft > 0) textLeft -= xls_txo_char_count(blob, start, l);
+			else if(bytesLeft > 0) bytesLeft -= l;
+			else if(is_xls_officeart_continue(blob, start, l)) break;
+		}
 		if(nextrt == 0x0812 /* ContinueFrt */) start += 4;
 		else if(nextrt == 0x0875 || nextrt == 0x087f) {
 			start += 12;

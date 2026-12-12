@@ -86,7 +86,7 @@ const TINY_PNG = [
   0x42, 0x60, 0x82,
 ]
 
-function buildSyntheticBiff8Workbook(cfbApi) {
+function buildSyntheticBiff8Workbook(cfbApi, { shortText = false, mixedText = false, splitImage = false, trailingShape = false } = {}) {
   const globalsBof = biffRecord(0x0809, [
     ...u16(0x0600),
     ...u16(0x0005),
@@ -209,17 +209,20 @@ function buildSyntheticBiff8Workbook(cfbApi) {
   const obj3Shape = buildObjRecord(6, 3)
 
   // Comment TxO whose text Continue chunk starts with [0x00, 0x41, 0x0d, 0xf0, ...] (looks like fbt=0xF00D, ver=0, len=9 > 8)
-  const commentTextBytes = [0x41, 0x0d, 0xf0, 0x42, 0x43, 0x44, 0x45, 0x46]
-  const expectedCommentText = String.fromCharCode(...commentTextBytes)
+  const commentTextBytes = shortText ? [0x41, 0x0d, 0xf0, 0, 0, 0, 0] : [0x41, 0x0d, 0xf0, 0x42, 0x43, 0x44, 0x45, 0x46]
+  const expectedCommentText = mixedText ? 'ABC中文' : String.fromCharCode(...commentTextBytes)
   const obj4Comment = buildObjRecord(25, 4)
   const txo = biffRecord(0x01b6, [
     ...new Array(10).fill(0),
-    ...u16(commentTextBytes.length),
+    ...u16(expectedCommentText.length),
     ...u16(16),
     ...u16(0),
     ...u16(0),
   ])
-  const txoTextContinue = biffRecord(0x003c, [0x00, ...commentTextBytes])
+  const txoTextContinue = mixedText ? [
+    ...biffRecord(0x003c, [0, 65, 66, 67]),
+    ...biffRecord(0x003c, [1, ...u16(0x4e2d), ...u16(0x6587)]),
+  ] : biffRecord(0x003c, [0x00, ...commentTextBytes])
   const txoRunsContinue = biffRecord(0x003c, new Array(16).fill(0))
   const noteRecord = biffRecord(0x001c, [
     ...u16(0),
@@ -232,6 +235,13 @@ function buildSyntheticBiff8Workbook(cfbApi) {
   ])
   const sheetEof = biffRecord(0x000a, [])
 
+  // The last bytes of a bitmap and a valid seven-character TxO continuation
+  // can look exactly like an OfficeArt container or an empty ClientTextbox.
+  const imageTail = oaHeader(15, 0, 0xf004, 0)
+  const imageRecords = splitImage ? [
+    ...biffRecord(0x007f, [...u16(9), ...u16(1), ...u32(9), 67]),
+    ...biffRecord(0x003c, imageTail),
+  ] : []
   const workbookStream = Uint8Array.from([
     ...globalsBof,
     ...boundSheet,
@@ -244,6 +254,7 @@ function buildSyntheticBiff8Workbook(cfbApi) {
     ...rowRecords,
     ...msoDrawing1,
     ...obj1,
+    ...imageRecords,
     ...continueDrawing2,
     ...obj2,
     ...continueDrawing3,
@@ -252,6 +263,7 @@ function buildSyntheticBiff8Workbook(cfbApi) {
     ...txo,
     ...txoTextContinue,
     ...txoRunsContinue,
+    ...(trailingShape ? continueDrawing2 : []),
     ...noteRecord,
     ...sheetEof,
   ])
@@ -353,6 +365,20 @@ function verifyModule(XLSX, label) {
   const wsNoDrawings = wbNoDrawings.Sheets.Sheet1
   assert.equal(wsNoDrawings['!drawings'], undefined)
   assert.equal(wsNoDrawings['!data']?.[0]?.[0]?.c?.[0]?.t, expectedCommentText)
+
+  const mixed = buildSyntheticBiff8Workbook(XLSX.CFB, { mixedText: true, trailingShape: true })
+  const mixedSheet = XLSX.read(mixed.xlsBytes, { type: 'array', drawings: true }).Sheets.Sheet1
+  assert.equal(mixedSheet.A1.c[0].t, mixed.expectedCommentText)
+  assert.equal(mixedSheet['!drawings'].images.length, 3)
+
+  for (const drawings of [true, false]) {
+    const sample = buildSyntheticBiff8Workbook(XLSX.CFB, { shortText: true, splitImage: true, trailingShape: true })
+    const sheet = XLSX.read(sample.xlsBytes, { type: 'array', dense: true, drawings }).Sheets.Sheet1
+    assert.equal(sheet['!data'][0][0].c[0].t, sample.expectedCommentText, label + ': short TxO text')
+    assert.deepEqual(Array.from(sheet['!objects'][1].ImData.data), [67, 15, 0, 4, 240, 0, 0, 0, 0])
+    if (drawings) assert.equal(sheet['!drawings'].images.length, 3, label + ': following shape')
+    else assert.equal(sheet['!drawings'], undefined)
+  }
 }
 
 const targets = process.env.XLSX_TEST_MODULE

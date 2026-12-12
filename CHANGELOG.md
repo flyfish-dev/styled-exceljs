@@ -4,6 +4,12 @@ This log is intended to keep track of backwards-incompatible changes, including
 but not limited to API changes and file location changes.  Minor behavioral
 changes may not be included if they are not expected to break existing code.
 
+## v0.21.7
+
+* Size BIFF8 picture anchors against their individual rows and columns.
+* Read drawings that follow object records without consuming bitmap data or comment text.
+* Keep unreferenced browser source maps in the repository, outside the npm tarball.
+
 ## v0.21.6
 
 * Publish the maintained fork metadata and current test commands with the parser
