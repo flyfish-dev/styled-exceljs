@@ -98,6 +98,8 @@ The following public worksheet fields are populated when requested:
   browser pixel fields (`wpx`, `hpx`) and default row/column styles.
 - `ws["!mergeErrors"]`: non-fatal merge validation issues in tolerant reads.
 - `ws["!drawings"]`: parsed images, shapes, anchors, raw fallback records.
+  For BIFF8 `.xls` files, set `drawings: true` and `cellStyles: true` to scale
+  offsets to each anchor cell. Without cell metrics, the fallback is 64 × 20 px.
 - `ws["!charts"]` and chartsheet `ws["!chart"]`: normalized chart models used
   by HTML SVG rendering.
 - `XLSX.utils.auto_fit_columns(ws, opts)`: browser-measured best-fit column

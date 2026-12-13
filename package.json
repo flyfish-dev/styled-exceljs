@@ -1,6 +1,6 @@
 {
 	"name": "styled-exceljs",
-	"version": "0.21.6",
+	"version": "0.21.7",
 	"author": "sheetjs",
 	"description": "SheetJS CE fork with enhanced XLS/XLSX styling and browser rendering",
 	"keywords": [
@@ -122,7 +122,7 @@
 		"commander": "~2.17.1",
 		"crc-32": "~1.2.2",
 		"dtslint": "^0.1.2",
-		"eslint": "10.12.0",
+		"eslint": "10.17.0",
 		"eslint-plugin-html": "8.2.1",
 		"eslint-plugin-json": "5.0.0",
 		"exit-on-epipe": "~1.0.1",
@@ -137,7 +137,10 @@
 	},
 	"overrides": {
 		"diff": "8.0.3",
-		"serialize-javascript": "7.0.5"
+		"serialize-javascript": "7.1.5",
+		"unified-engine": "12.0.1",
+		"glob": "14.0.6",
+		"minimatch@>=7": "11.0.12"
 	},
 	"repository": {
 		"type": "git",
@@ -149,6 +152,7 @@
 		"test:tooling": "node --test tests/tooling-config.mjs",
 		"test:table-styles": "node tests/table-styles.mjs",
 		"test:cfb-minifat": "node tests/cfb-minifat.mjs && XLSX_TEST_MODULE=./xlsx.mjs node tests/cfb-minifat.mjs",
+		"test:xls-drawings": "node tests/xls-drawings.mjs && node tests/browser-codepages.mjs",
 		"test:corpus": "node node_modules/mocha/bin/mocha.js --require ./tests/runtime-identity.cjs -R dot -t 30000 test.js && node node_modules/mocha/bin/mocha.js --require ./tests/runtime-identity.cjs -R dot -t 30000 test.mjs",
 		"build": "make",
 		"lint": "make fullint",
@@ -184,7 +188,6 @@
 		"dist/LICENSE",
 		"dist/*.mjs",
 		"dist/*.js",
-		"dist/*.map",
 		"dist/*.d.ts",
 		"docs/*.md",
 		"types/index.d.ts",

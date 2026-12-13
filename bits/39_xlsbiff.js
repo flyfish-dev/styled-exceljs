@@ -931,7 +931,11 @@ function parse_BIFF5Obj(blob, length, opts) {
 	return { cmo: [id, ot, grbit], ft:fts };
 }
 
-/* [MS-XLS] 2.4.329 TODO: parse properly */
+function xls_txo_char_count(data, start, length) {
+	return Math.floor(Math.max(0, length - 1) / ((data[start] & 1) ? 2 : 1));
+}
+
+/* [MS-XLS] 2.4.329 */
 function parse_TxO(blob, length, opts) {
 	var s = blob.l;
 	var texts = "";
@@ -948,14 +952,15 @@ try {
 	blob.l += len;
 	//var fmla = parse_ObjFmla(blob, s + length - blob.l);
 
-	for(var i = 1; i < blob.lens.length-1; ++i) {
+	// cchText counts UTF-16 code units. Each Continue starts with its own
+	// compression flag. Never read the following formatting runs as text.
+	for(var i = 1; i < blob.lens.length && texts.length < cchText; ++i) {
 		if(blob.l-s != blob.lens[i]) throw new Error("TxO: bad continue record");
-		var hdr = blob[blob.l];
-		var t = parse_XLUnicodeStringNoCch(blob, blob.lens[i+1]-blob.lens[i]-1);
-		texts += t;
-		if(texts.length >= (hdr ? cchText : 2*cchText)) break;
+		var end = blob.lens[i+1] || length;
+		var chars = xls_txo_char_count(blob, blob.l, end - blob.lens[i]);
+		texts += parse_XLUnicodeStringNoCch(blob, Math.min(chars, cchText - texts.length));
 	}
-	if(texts.length !== cchText && texts.length !== cchText*2) {
+	if(texts.length !== cchText) {
 		throw new Error("cchText: " + cchText + " != " + texts.length);
 	}
 

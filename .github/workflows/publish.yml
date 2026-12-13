@@ -46,6 +46,7 @@ jobs:
       - run: npm run test:table-styles
       - run: PATH="$PWD/node_modules/.bin:$PATH" make all dist
       - run: npm run test:cfb-minifat
+      - run: npm run test:xls-drawings
       - uses: ./.github/actions/corpus
       - name: Full CJS and ESM corpus regression
         env:

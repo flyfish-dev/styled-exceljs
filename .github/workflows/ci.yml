@@ -42,6 +42,7 @@ jobs:
       - run: npm run test:security
       - run: npm run test:table-styles
       - run: npm run test:cfb-minifat
+      - run: npm run test:xls-drawings
       - run: node --test .github/scripts/publish-npm.test.mjs
       - name: CJS and ESM corpus regression
         env:

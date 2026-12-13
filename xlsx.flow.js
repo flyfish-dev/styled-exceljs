@@ -4,7 +4,7 @@
 /*global global, exports, module, require:false, process:false, Buffer:false, ArrayBuffer:false, DataView:false, Deno:false, Set:false, Float32Array:false, Int8Array:false */
 var XLSX = {};
 function make_xlsx_lib(XLSX){
-XLSX.version = '0.21.6';
+XLSX.version = '0.21.7';
 var current_codepage = 1200, current_ansi = 1252;
 /*:: declare var cptable:any; */
 /*global cptable:true, window */
@@ -7805,7 +7805,11 @@ function parse_BIFF5Obj(blob, length, opts) {
 	return { cmo: [id, ot, grbit], ft:fts };
 }
 
-/* [MS-XLS] 2.4.329 TODO: parse properly */
+function xls_txo_char_count(data, start, length) {
+	return Math.floor(Math.max(0, length - 1) / ((data[start] & 1) ? 2 : 1));
+}
+
+/* [MS-XLS] 2.4.329 */
 function parse_TxO(blob, length, opts) {
 	var s = blob.l;
 	var texts = "";
@@ -7822,14 +7826,15 @@ try {
 	blob.l += len;
 	//var fmla = parse_ObjFmla(blob, s + length - blob.l);
 
-	for(var i = 1; i < blob.lens.length-1; ++i) {
+	// cchText counts UTF-16 code units. Each Continue starts with its own
+	// compression flag. Never read the following formatting runs as text.
+	for(var i = 1; i < blob.lens.length && texts.length < cchText; ++i) {
 		if(blob.l-s != blob.lens[i]) throw new Error("TxO: bad continue record");
-		var hdr = blob[blob.l];
-		var t = parse_XLUnicodeStringNoCch(blob, blob.lens[i+1]-blob.lens[i]-1);
-		texts += t;
-		if(texts.length >= (hdr ? cchText : 2*cchText)) break;
+		var end = blob.lens[i+1] || length;
+		var chars = xls_txo_char_count(blob, blob.l, end - blob.lens[i]);
+		texts += parse_XLUnicodeStringNoCch(blob, Math.min(chars, cchText - texts.length));
 	}
-	if(texts.length !== cchText && texts.length !== cchText*2) {
+	if(texts.length !== cchText) {
 		throw new Error("cchText: " + cchText + " != " + texts.length);
 	}
 
@@ -13445,7 +13450,7 @@ function parse_xls_officeart_anchor(data, start, end) {
 	var flags = xls_officeart_u16(data, pos); pos += 2;
 	var c1 = xls_officeart_u16(data, pos), dx1 = xls_officeart_u16(data, pos + 2), r1 = xls_officeart_u16(data, pos + 4), dy1 = xls_officeart_u16(data, pos + 6); pos += 8;
 	var c2 = xls_officeart_u16(data, pos), dx2 = xls_officeart_u16(data, pos + 2), r2 = xls_officeart_u16(data, pos + 4), dy2 = xls_officeart_u16(data, pos + 6);
-	return {type:"twoCellAnchor", flags:flags, from:{col:c1, colOff:dx1 * 9525 / 1024, row:r1, rowOff:dy1 * 9525 / 256}, to:{col:c2, colOff:dx2 * 9525 / 1024, row:r2, rowOff:dy2 * 9525 / 256}};
+	return {type:"twoCellAnchor", flags:flags, from:{col:c1, colOff:Math.round(dx1 * 64 * 9525 / 1024), row:r1, rowOff:Math.round(dy1 * 20 * 9525 / 256), _xlsDx:dx1, _xlsDy:dy1}, to:{col:c2, colOff:Math.round(dx2 * 64 * 9525 / 1024), row:r2, rowOff:Math.round(dy2 * 20 * 9525 / 256), _xlsDx:dx2, _xlsDy:dy2}};
 }
 
 function xls_find_image_magic(data, start, end) {
@@ -21163,6 +21168,54 @@ function parse_compobj(obj/*:CFBEntry*/) {
 	- 2.4.61 ContinueFrt11     0x0875
 	- 2.4.62 ContinueFrt12     0x087f
 */
+function xls_anchor_col_px(ws, c) {
+	var col = ws && ws["!cols"] && ws["!cols"][c];
+	if(!col) return 64;
+	if(col.hidden) return 0;
+	if(typeof col.wpx === "number" && isFinite(col.wpx) && col.wpx >= 0) return Math.ceil(col.wpx);
+	if(typeof col.width === "number" && isFinite(col.width) && col.width >= 0) return col.width === 0 ? 0 : Math.ceil(width2px(col.width));
+	if(typeof col.wch === "number" && isFinite(col.wch) && col.wch >= 0) return col.wch === 0 ? 0 : Math.ceil(col.wch * (col.MDW || 7) + 5);
+	return 64;
+}
+function xls_anchor_row_px(ws, r) {
+	var row = ws && ws["!rows"] && ws["!rows"][r];
+	if(!row) return 20;
+	if(row.hidden) return 0;
+	if(typeof row.hpt === "number" && isFinite(row.hpt) && row.hpt >= 0) return Math.ceil(pt2px_browser(row.hpt));
+	if(typeof row.hpx === "number" && isFinite(row.hpx) && row.hpx >= 0) return Math.ceil(row.hpx);
+	return 20;
+}
+function resolve_xls_anchor_point(ws, pt) {
+	if(!pt) return;
+	if(typeof pt._xlsDx === "number") {
+		pt.colOff = Math.round((pt._xlsDx / 1024) * xls_anchor_col_px(ws, pt.col) * 9525);
+		delete pt._xlsDx;
+	}
+	if(typeof pt._xlsDy === "number") {
+		pt.rowOff = Math.round((pt._xlsDy / 256) * xls_anchor_row_px(ws, pt.row) * 9525);
+		delete pt._xlsDy;
+	}
+}
+function resolve_xls_drawings_anchors(ws, draw) {
+	if(!draw) return;
+	[draw.images, draw.shapes, draw.charts].forEach(function(list) {
+		if(!list) return;
+		list.forEach(function(item) {
+			if(!item || !item.anchor) return;
+			resolve_xls_anchor_point(ws, item.anchor.from);
+			resolve_xls_anchor_point(ws, item.anchor.to);
+		});
+	});
+}
+function is_xls_officeart_continue(blob, start, len) {
+	if(len < 8 || start + len > blob.length) return false;
+	var vi = blob[start] | (blob[start + 1] << 8);
+	var fbt = blob[start + 2] | (blob[start + 3] << 8);
+	// Only drawing, group and shape containers can start the next object.
+	// A ClientTextbox is an empty record that precedes the object's TxO.
+	if(fbt === 0xF00D) return vi === 0 && len === 8 && xls_officeart_u32(blob, start + 4) === 0;
+	return (vi & 15) === 15 && (fbt === 0xF002 || fbt === 0xF003 || fbt === 0xF004);
+}
 var CONTINUE_RT = [ 0x003c, 0x043c, 0x0812, 0x0875, 0x087f ];
 function slurp(RecordType, R, blob, length/*:number*/, opts)/*:any*/ {
 	var l = length;
@@ -21179,10 +21232,26 @@ function slurp(RecordType, R, blob, length/*:number*/, opts)/*:any*/ {
 	bufs.push(d);
 	blob.l += l;
 	var nextrt = __readUInt16LE(blob,blob.l), next = XLSRecordEnum[nextrt];
+	// Continue records belong to their parent until the declared text,
+	// formatting runs or bitmap payload is complete. Peeking at arbitrary
+	// payload bytes alone can misclassify a real comment as a drawing.
+	var canDraw = opts && (opts.drawings || opts.charts) &&
+		(RecordType === 0x005d || RecordType === 0x01b6 || RecordType === 0x007f);
+	var textLeft = 0, bytesLeft = 0;
+	if(canDraw && RecordType === 0x01b6 && d.length >= 14) {
+		textLeft = xls_officeart_u16(d, 10);
+		bytesLeft = xls_officeart_u16(d, 12);
+	} else if(canDraw && RecordType === 0x007f && d.length >= 8)
+		bytesLeft = xls_officeart_u32(d, 4) - (d.length - 8);
 	var start = 0;
 	while(next != null && CONTINUE_RT.indexOf(nextrt) > -1) {
 		l = __readUInt16LE(blob,blob.l+2);
 		start = blob.l + 4;
+		if(canDraw && nextrt === 0x003c) {
+			if(textLeft > 0) textLeft -= xls_txo_char_count(blob, start, l);
+			else if(bytesLeft > 0) bytesLeft -= l;
+			else if(is_xls_officeart_continue(blob, start, l)) break;
+		}
 		if(nextrt == 0x0812 /* ContinueFrt */) start += 4;
 		else if(nextrt == 0x0875 || nextrt == 0x087f) {
 			start += 12;
@@ -21615,6 +21684,7 @@ function parse_workbook(blob, options/*:ParseOpts*/)/*:Workbook*/ {
 			var mergeErrors = validate_merges(ws, {WTF: !!(options && options.validateMerges)});
 			if(mergeErrors.length) ws["!mergeErrors"] = mergeErrors;
 		}
+		if(drawings) resolve_xls_drawings_anchors(ws, drawings);
 		if(drawings && (drawings.images.length || drawings.shapes.length || drawings.charts.length || drawings.raw.length)) ws["!drawings"] = drawings;
 		var model = options.charts ? build_xls_chart_model(ws) : null;
 		if(model) {
@@ -22050,6 +22120,9 @@ function parse_workbook(blob, options/*:ParseOpts*/)/*:Workbook*/ {
 					else wsprops.CodeName = val || wsprops.name;
 				} break;
 			}
+		} else if(RecordType === 0x003c && drawings && is_xls_officeart_continue(blob, blob.l, length)) {
+			last_RT = RecordType;
+			add_officeart(slurp(0x00ec, XLSRecordEnum[0x00ec], blob, length, opts));
 		} else {
 			if(!R) console.error("Missing Info for XLS Record 0x" + RecordType.toString(16));
 			blob.l += length;
